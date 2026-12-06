@@ -48,7 +48,7 @@ Type a message + Enter. Slash commands:
 /threads 6   /tokens 200    CPU threads / max tokens
 /bench                      auto-pick fastest thread count
 /models                     show backend + model + host specs
-/history   /save FILE       conversation log
+/history  /save FILE  /load FILE   conversation log + restore
 /clear   /quit
 ```
 

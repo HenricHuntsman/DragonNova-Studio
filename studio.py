@@ -266,6 +266,17 @@ class Studio:
                 for role, msg in self.history:
                     f.write(f"{role}: {msg}\n")
             print(f"{C.grey}saved {len(self.history)} turns to {path}{C.reset}"); return True
+        if c == "/load" and len(parts) > 1:
+            path = parts[1]
+            self.messages = []
+            with open(path) as f:
+                for ln in f:
+                    if ": " in ln:
+                        role, msg = ln.split(": ", 1)
+                        if role in ("you", "nova"):
+                            self.messages.append({"role": "user" if role == "you" else "assistant",
+                                                  "content": msg.rstrip("\n")})
+            print(f"{C.grey}loaded {len(self.messages)} messages from {path}{C.reset}"); return True
         if c == "/version":
             print(f"{C.gold}DragonNova Studio v2.1{C.reset} · backends: cpu(asm) + ollama(HF GGUF)")
             return True
