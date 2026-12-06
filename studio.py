@@ -10,6 +10,7 @@ Run:  ./studio
 Keys: type a message + Enter to send.  /help /models /threads N /clear /quit
 """
 import os
+import re
 import sys
 import shlex
 import types
@@ -57,16 +58,47 @@ class Studio:
                 stats = line.split("]", 1)[-1].strip()
         return out, stats
 
+    # ---- benchmark: sweep thread counts, pick the best ----
+    def bench(self):
+        import time
+        cands = sorted({1, 2, 4, 6, 8, self.specs["nproc"]} - {0})
+        print(f"{C.teal}  benchmarking {len(cands)} thread counts on {self.specs['cpu_model']}{C.reset}")
+        results = []
+        for t in cands:
+            cmd = [ENGINE, "-m", MODEL, "-t", str(t), "-n", "32", "--raw", "-p", "Hello"]
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            except Exception:
+                continue
+            tps = None
+            for line in (r.stderr or "").splitlines():
+                m = re.search(r"\(([0-9.]+) tok/s", line)
+                if m and "decode" in line:
+                    tps = float(m.group(1))
+            results.append((t, tps))
+            if tps is not None:
+                bar = "#" * int(tps / 3)
+                print(f"   threads={t:<2} {tps:6.2f} tok/s  {C.teal_dim}{bar}{C.reset}")
+        valid = [(t, v) for t, v in results if v]
+        if not valid:
+            print(f"{C.red}  no results{C.reset}"); return
+        best_t, best_v = max(valid, key=lambda x: x[1])
+        self.threads = best_t
+        print(f"{C.gold}  best: {best_t} threads @ {best_v:.2f} tok/s (applied){C.reset}\n")
+
     # ---- commands ----
     def cmd(self, line):
         parts = line.split()
         c = parts[0].lower()
         if c in ("/quit", "/q", "/exit"):
             return False
+        if c == "/bench":
+            self.bench(); return True
         if c == "/help":
             self.banner()
             print(f"{C.grey}  /help           show this help{C.reset}")
-            print(f"{C.grey}  /models         show backend + model{C.reset}")
+            print(f"{C.grey}  /bench          sweep thread counts, auto-pick fastest{C.reset}")
+            print(f"{C.grey}  /models         show backend + model + host{C.reset}")
             print(f"{C.grey}  /threads N      set CPU threads (default {self.threads}){C.reset}")
             print(f"{C.grey}  /tokens N       set max generated tokens (default {self.max_tokens}){C.reset}")
             print(f"{C.grey}  /clear          clear the screen{C.reset}")
