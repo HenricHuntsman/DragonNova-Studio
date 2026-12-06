@@ -361,6 +361,34 @@ class Studio:
         print()
 
 
+def doctor():
+    import urllib.request
+    ok = True
+    def line(status, name, detail=""):
+        nonlocal ok
+        mark = {True: f"{C.teal}✓{C.reset}", False: f"{C.red}✗{C.reset}"}[status]
+        if not status: ok = False
+        print(f"  {mark} {name}" + (f"  {C.grey}{detail}{C.reset}" if detail else ""))
+    print(f"{C.bold}DragonNova doctor{C.reset}")
+    sp = specs.detect()
+    line(True, "host", f"{sp['cpu_model']} ({sp['nproc']}T), {sp['ram_gib']} GiB, {sp['gpu']} {sp['vram_mib']}, {sp['os']}")
+    line(os.path.exists(ENGINE), "cpu engine", ENGINE if os.path.exists(ENGINE) else "missing — run `make all` in DragonNova-LLM")
+    line(os.path.exists(MODEL), "cpu model", os.path.basename(MODEL) if os.path.exists(MODEL) else "missing")
+    # ollama
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=3) as r:
+            import json as _j; n = len(_j.loads(r.read()).get("models", []))
+        line(True, "ollama server", f"up, {n} models")
+    except Exception as e:
+        line(False, "ollama server", f"down — run `ollama serve` ({e})")
+    # gpu kernels
+    gpu_bin = os.path.join(HERE, "..", "DragonNova-LLM", "00-engine", "spike-sm120", "gpu_generate_host")
+    line(os.path.exists(gpu_bin), "gpu SM120 path",
+         "built" if os.path.exists(gpu_bin) else "not built — cd DragonNova-LLM/00-engine/spike-sm120 && ./run-all.sh")
+    print(f"\n  {C.gold}{'all good' if ok else 'some issues above'}{C.reset}")
+    return 0 if ok else 1
+
+
 def main(argv=None):
     import argparse
     p = argparse.ArgumentParser(
@@ -383,6 +411,8 @@ def main(argv=None):
     p.add_argument("--json", action="store_true",
                    help="machine-readable JSON output (one-shot)")
     p.add_argument("--system", help="system prompt / persona (ollama backend)")
+    p.add_argument("--doctor", action="store_true",
+                   help="check the environment (engine, model, ollama, GPU kernels) and exit")
     a = p.parse_args(argv)
 
     if a.version:
@@ -394,6 +424,8 @@ def main(argv=None):
         r = _sp.run(["ollama", "list"], capture_output=True, text=True)
         print(r.stdout or "(ollama not running — start it with: ollama serve)")
         return 0
+    if a.doctor:
+        return doctor()
 
     s = Studio()
     s.json = a.json

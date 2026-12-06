@@ -85,3 +85,9 @@ make check        # verify
 ## Multi-turn chat (real memory)
 Interactive mode keeps conversation context (Ollama backend): the model remembers
 earlier turns. `/clear` resets it. Set a persona with `--system "You are ..."`.
+
+## Doctor & tests
+```bash
+dragonnova --doctor                  # check engine, model, ollama, GPU kernels
+python3 tests/test_studio.py         # run the test suite (6 tests)
+```
