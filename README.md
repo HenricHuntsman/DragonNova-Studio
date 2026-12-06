@@ -10,6 +10,8 @@ dragonnova --help     # run from anywhere
 dragonnova "your prompt"          # one-shot (cpu backend)
 dragonnova -b gpu "hello"         # SM120 GPU backend
 dragonnova -b ollama -m qwen2.5-coder:7b "hi"   # any HuggingFace model
+dragonnova --list-models                # list installed HuggingFace (Ollama) models
+dragonnova --json "prompt"              # machine-readable output for scripts
 make uninstall        # remove
 ```
 

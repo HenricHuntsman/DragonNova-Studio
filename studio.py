@@ -41,6 +41,7 @@ class Studio:
         self.max_tokens = 64
         self.temp = float(os.environ.get("DRAGONNOVA_TEMP", "0"))
         self.topk = int(os.environ.get("DRAGONNOVA_TOPK", "0"))
+        self.json = False
         self.history = []
         # backend: "cpu" (pure-asm Qwen engine) or "ollama" (any HuggingFace GGUF)
         self.backend = os.environ.get("DRAGONNOVA_BACKEND", "cpu")
@@ -92,6 +93,9 @@ class Studio:
     def gen_gpu(self, prompt):
         env = dict(os.environ, GEN=str(self.max_tokens),
                    TEMP=str(self.temp), TOPK=str(self.topk))
+        if not os.path.exists(self.GPU_CHAT):
+            return None, (f"gpu backend not built: {self.GPU_CHAT}\n"
+                          f"  build it once: cd DragonNova-LLM/00-engine/spike-sm120 && ./run-all.sh")
         try:
             r = subprocess.run([sys.executable, self.GPU_CHAT, prompt],
                                capture_output=True, text=True, timeout=300, env=env)
@@ -107,7 +111,7 @@ class Studio:
     # ---- engine call ----
     def generate(self, prompt):
         if self.backend == "ollama":
-            return self.gen_ollama(prompt)
+            return self.gen_ollama(prompt, stream=not self.json)
         if self.backend == "gpu":
             return self.gen_gpu(prompt)
         cmd = [ENGINE, "-m", MODEL, "-t", str(self.threads), "-n", str(self.max_tokens), "--raw", "-p", prompt]
@@ -275,7 +279,8 @@ class Studio:
         print(f"{C.grey}  backend={be} · threads={self.threads} · type /help, /quit to exit{C.reset}\n")
 
     def run(self, once=None):
-        self.banner()
+        if not self.json:
+            self.banner()
         if once is not None:
             self._turn(once); return
         histfile = os.path.expanduser("~/.dragonnova_history")
@@ -306,15 +311,23 @@ class Studio:
 
     def _turn(self, line):
         self.history.append(("you", line))
-        if self.backend == "ollama":
-            print(f"{C.gold}nova{C.reset} ", end="", flush=True)
-        else:
-            print(f"{C.grey}  ... generating{C.reset}", end="\r")
+        if not self.json:
+            if self.backend == "ollama":
+                print(f"{C.gold}nova{C.reset} ", end="", flush=True)
+            else:
+                print(f"{C.grey}  ... generating{C.reset}", end="\r")
         text, stats = self.generate(line)
-        if self.backend != "ollama":
+        if not self.json and self.backend != "ollama":
             print(" " * 20, end="\r")
         if text is None:
-            print(f"{C.red}  error: {stats}{C.reset}"); return
+            if self.json:
+                import json as _j; print(_j.dumps({"error": stats}))
+            else:
+                print(f"{C.red}  error: {stats}{C.reset}")
+            return
+        if self.json:
+            import json as _j; print(_j.dumps({"backend": self.backend, "text": text, "stats": stats}))
+            return
         if self.backend != "ollama":
             print(f"{C.gold}nova{C.reset} {text}")
         self.history.append(("nova", text))
@@ -340,13 +353,24 @@ def main(argv=None):
     p.add_argument("--temp", type=float, help="sampling temperature (gpu, 0=greedy)")
     p.add_argument("--topk", type=int, help="top-k sampling (gpu, 0=off)")
     p.add_argument("-V", "--version", action="store_true", help="show version and exit")
+    p.add_argument("--list-models", action="store_true",
+                   help="list available Ollama (HuggingFace) models and exit")
+    p.add_argument("--json", action="store_true",
+                   help="machine-readable JSON output (one-shot)")
     a = p.parse_args(argv)
 
     if a.version:
         print("DragonNova Studio v2.1 · backends: cpu(asm) + gpu(SM120) + ollama(HF GGUF)")
         return 0
+    if a.list_models:
+        import subprocess as _sp
+        print(f"{C.teal}Installed Ollama (HuggingFace) models:{C.reset}")
+        r = _sp.run(["ollama", "list"], capture_output=True, text=True)
+        print(r.stdout or "(ollama not running — start it with: ollama serve)")
+        return 0
 
     s = Studio()
+    s.json = a.json
     if a.backend:      s.backend = a.backend
     if a.model:        s.ollama_model = a.model; s.backend = "ollama" if a.backend is None else s.backend
     if a.tokens:       s.max_tokens = a.tokens
