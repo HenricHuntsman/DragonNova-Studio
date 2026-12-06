@@ -82,10 +82,31 @@ class Studio:
         except Exception as e:
             return None, f"ollama: {e}"
 
+    # ---- GPU backend (pure-asm SM120 path via gpu_chat.py) ----
+    GPU_CHAT = os.environ.get("DRAGONNOVA_GPU_CHAT",
+                              os.path.join(HERE, "..", "DragonNova-LLM", "00-engine",
+                                           "spike-sm120", "gpu_chat.py"))
+
+    def gen_gpu(self, prompt):
+        env = dict(os.environ, GEN=str(self.max_tokens))
+        try:
+            r = subprocess.run([sys.executable, self.GPU_CHAT, prompt],
+                               capture_output=True, text=True, timeout=300, env=env)
+        except FileNotFoundError:
+            return None, f"gpu_chat not found: {self.GPU_CHAT}"
+        except subprocess.TimeoutExpired:
+            return None, "gpu generation timed out"
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("gpu> "):
+                return line[5:].strip(), f"GPU SM120 · {os.path.basename(MODEL)}"
+        return None, (r.stderr or r.stdout or "gpu: no output")[-200:]
+
     # ---- engine call ----
     def generate(self, prompt):
         if self.backend == "ollama":
             return self.gen_ollama(prompt)
+        if self.backend == "gpu":
+            return self.gen_gpu(prompt)
         cmd = [ENGINE, "-m", MODEL, "-t", str(self.threads), "-n", str(self.max_tokens), "--raw", "-p", prompt]
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
@@ -141,7 +162,7 @@ class Studio:
             print(f"{C.grey}  /help           show this help{C.reset}")
             print(f"{C.grey}  /bench          sweep thread counts, auto-pick fastest{C.reset}")
             print(f"{C.grey}  /models         show backend + model + host{C.reset}")
-            print(f"{C.grey}  /backend NAME   cpu (asm Qwen) | ollama (any HF GGUF){C.reset}")
+            print(f"{C.grey}  /backend NAME   cpu (asm Qwen) | gpu (SM120) | ollama (HF GGUF){C.reset}")
             print(f"{C.grey}  /model NAME     pick model (ollama: e.g. llama3.1:8b){C.reset}")
             print(f"{C.grey}  /pull NAME      download a HF model via ollama{C.reset}")
             print(f"{C.grey}  /threads N      set CPU threads (default {self.threads}){C.reset}")
@@ -155,11 +176,13 @@ class Studio:
             return True
         if c == "/backend" and len(parts) > 1:
             name = parts[1].lower()
-            if name not in ("cpu", "ollama"):
-                print(f"{C.red}  backend must be cpu or ollama{C.reset}"); return True
+            if name not in ("cpu", "ollama", "gpu"):
+                print(f"{C.red}  backend must be cpu, ollama or gpu{C.reset}"); return True
             self.backend = name
             if name == "ollama":
                 print(f"{C.gold}  backend = ollama · model = {self.ollama_model} · GPU+{self.specs['ram_gib']}GiB RAM{C.reset}")
+            elif name == "gpu":
+                print(f"{C.gold}  backend = gpu · pure-asm SM120 · {os.path.basename(MODEL)}{C.reset}")
             else:
                 print(f"{C.gold}  backend = cpu · {os.path.basename(MODEL)} · {self.threads} threads{C.reset}")
             return True
@@ -177,6 +200,9 @@ class Studio:
             print(f"{C.teal}backend{C.reset} {self.backend}")
             if self.backend == "ollama":
                 print(f"{C.teal}model  {C.reset} {self.ollama_model} (HuggingFace GGUF, GPU + {sp['ram_gib']}GiB RAM)")
+            elif self.backend == "gpu":
+                print(f"{C.teal}engine {C.reset} {self.GPU_CHAT} (pure-asm SM120)")
+                print(f"{C.teal}model  {C.reset} {MODEL}")
             else:
                 print(f"{C.teal}engine {C.reset} {ENGINE}")
                 print(f"{C.teal}model  {C.reset} {MODEL}")
@@ -227,6 +253,7 @@ class Studio:
         print(f"{C.grey}  {sp['cpu_model']} ({sp['nproc']}T) · {sp['ram_gib']} GiB · "
               f"{sp['gpu']} {sp['gpu_cc']} {sp['vram_mib']} · {sp['os']}{C.reset}")
         be = (f"ollama · {self.ollama_model}" if self.backend == "ollama"
+              else f"gpu · {os.path.basename(MODEL)}" if self.backend == "gpu"
               else f"cpu · {os.path.basename(MODEL)}")
         print(f"{C.grey}  backend={be} · threads={self.threads} · type /help, /quit to exit{C.reset}\n")
 
