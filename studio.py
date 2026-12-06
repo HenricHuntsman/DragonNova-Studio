@@ -39,6 +39,8 @@ class Studio:
         self.specs = specs.detect()
         self.threads = int(os.environ.get("DRAGONNOVA_THREADS", self.specs["threads"]))
         self.max_tokens = 64
+        self.temp = float(os.environ.get("DRAGONNOVA_TEMP", "0"))
+        self.topk = int(os.environ.get("DRAGONNOVA_TOPK", "0"))
         self.history = []
         # backend: "cpu" (pure-asm Qwen engine) or "ollama" (any HuggingFace GGUF)
         self.backend = os.environ.get("DRAGONNOVA_BACKEND", "cpu")
@@ -88,7 +90,8 @@ class Studio:
                                            "spike-sm120", "gpu_chat.py"))
 
     def gen_gpu(self, prompt):
-        env = dict(os.environ, GEN=str(self.max_tokens))
+        env = dict(os.environ, GEN=str(self.max_tokens),
+                   TEMP=str(self.temp), TOPK=str(self.topk))
         try:
             r = subprocess.run([sys.executable, self.GPU_CHAT, prompt],
                                capture_output=True, text=True, timeout=300, env=env)
@@ -167,6 +170,8 @@ class Studio:
             print(f"{C.grey}  /pull NAME      download a HF model via ollama{C.reset}")
             print(f"{C.grey}  /threads N      set CPU threads (default {self.threads}){C.reset}")
             print(f"{C.grey}  /tokens N       set max generated tokens (default {self.max_tokens}){C.reset}")
+            print(f"{C.grey}  /temp F         sampling temperature (gpu backend, 0=greedy){C.reset}")
+            print(f"{C.grey}  /topk N         top-k sampling (gpu backend, 0=off){C.reset}")
             print(f"{C.grey}  /history        show conversation turns{C.reset}")
             print(f"{C.grey}  /save FILE      save conversation to a file{C.reset}")
             print(f"{C.grey}  /version        show version{C.reset}")
@@ -222,6 +227,18 @@ class Studio:
             except ValueError:
                 print(f"{C.red}  tokens must be an integer{C.reset}"); return True
             print(f"{C.grey}max_tokens = {self.max_tokens}{C.reset}"); return True
+        if c == "/temp" and len(parts) > 1:
+            try:
+                self.temp = max(0.0, float(parts[1]))
+            except ValueError:
+                print(f"{C.red}  temp must be a number{C.reset}"); return True
+            print(f"{C.grey}temp = {self.temp}{C.reset}"); return True
+        if c == "/topk" and len(parts) > 1:
+            try:
+                self.topk = max(0, int(parts[1]))
+            except ValueError:
+                print(f"{C.red}  topk must be an integer{C.reset}"); return True
+            print(f"{C.grey}topk = {self.topk}{C.reset}"); return True
         if c == "/history":
             for i, (role, msg) in enumerate(self.history, 1):
                 print(f"{C.grey}{i:>3} {role}: {msg[:100]}{C.reset}")
