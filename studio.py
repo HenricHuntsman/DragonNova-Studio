@@ -323,11 +323,40 @@ class Studio:
         print()
 
 
+def main(argv=None):
+    import argparse
+    p = argparse.ArgumentParser(
+        prog="dragonnova",
+        description="DragonNova Studio — native Linux LLM interface (cpu / gpu SM120 / ollama backends).",
+        epilog="Backends: cpu (pure-asm Qwen) · gpu (SM120 PTX) · ollama (any HuggingFace GGUF).")
+    p.add_argument("prompt", nargs="*", help="one-shot prompt (omit for interactive)")
+    p.add_argument("-p", "--prompt", dest="prompt_opt",
+                   help="one-shot prompt (alias for positional)")
+    p.add_argument("-b", "--backend", choices=["cpu", "gpu", "ollama"],
+                   help="engine backend (default: cpu)")
+    p.add_argument("-m", "--model", help="model name (ollama) or .asmbin path")
+    p.add_argument("-n", "--tokens", type=int, help="max generated tokens")
+    p.add_argument("-t", "--threads", type=int, help="CPU threads")
+    p.add_argument("--temp", type=float, help="sampling temperature (gpu, 0=greedy)")
+    p.add_argument("--topk", type=int, help="top-k sampling (gpu, 0=off)")
+    p.add_argument("-V", "--version", action="store_true", help="show version and exit")
+    a = p.parse_args(argv)
+
+    if a.version:
+        print("DragonNova Studio v2.1 · backends: cpu(asm) + gpu(SM120) + ollama(HF GGUF)")
+        return 0
+
+    s = Studio()
+    if a.backend:      s.backend = a.backend
+    if a.model:        s.ollama_model = a.model; s.backend = "ollama" if a.backend is None else s.backend
+    if a.tokens:       s.max_tokens = a.tokens
+    if a.threads:      s.threads = a.threads
+    if a.temp is not None: s.temp = a.temp
+    if a.topk is not None: s.topk = a.topk
+    once = " ".join(a.prompt) if a.prompt else a.prompt_opt
+    s.run(once=once)
+    return 0
+
+
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    once = None
-    if "-p" in args or "--prompt" in args:
-        i = args.index("-p") if "-p" in args else args.index("--prompt")
-        if i + 1 < len(args):
-            once = " ".join(args[i + 1:])
-    Studio().run(once=once)
+    sys.exit(main())

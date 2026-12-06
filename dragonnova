@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# dragonnova — DragonNova Studio CLI. Works from the repo or symlinked into ~/.local/bin.
+set -euo pipefail
+SRC="$(readlink -f "$0")"
+HERE="$(cd "$(dirname "$SRC")" && pwd)"
+exec python3 "$HERE/studio.py" "$@"

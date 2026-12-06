@@ -3,6 +3,16 @@
 A clean, modern interface for the DragonNova-LLM pure-assembly inference engine.
 New code, new interface — the engine (`asm-llm`) is the headless backend.
 
+## Install (real Linux app)
+```bash
+make install          # installs `dragonnova` into ~/.local/bin + app-menu entry
+dragonnova --help     # run from anywhere
+dragonnova "your prompt"          # one-shot (cpu backend)
+dragonnova -b gpu "hello"         # SM120 GPU backend
+dragonnova -b ollama -m qwen2.5-coder:7b "hi"   # any HuggingFace model
+make uninstall        # remove
+```
+
 ## Run
 ```bash
 ./studio
