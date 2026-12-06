@@ -40,9 +40,33 @@ class Studio:
         self.threads = int(os.environ.get("DRAGONNOVA_THREADS", self.specs["threads"]))
         self.max_tokens = 64
         self.history = []
+        # backend: "cpu" (pure-asm Qwen engine) or "ollama" (any HuggingFace GGUF)
+        self.backend = os.environ.get("DRAGONNOVA_BACKEND", "cpu")
+        self.ollama_model = os.environ.get("DRAGONNOVA_OLLAMA_MODEL", "dragonbridge-dbg6:latest")
+
+    # ---- ollama backend (any HuggingFace GGUF model, GPU + RAM) ----
+    def gen_ollama(self, prompt):
+        import json, urllib.request
+        body = json.dumps({"model": self.ollama_model, "prompt": prompt,
+                           "stream": False,
+                           "options": {"num_predict": self.max_tokens,
+                                       "num_thread": self.threads}}).encode()
+        try:
+            req = urllib.request.Request("http://127.0.0.1:11434/api/generate",
+                                         data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=180) as r:
+                d = json.loads(r.read())
+        except Exception as e:
+            return None, f"ollama: {e}"
+        text = (d.get("response") or "").strip()
+        n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
+        stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
+        return text, stats
 
     # ---- engine call ----
     def generate(self, prompt):
+        if self.backend == "ollama":
+            return self.gen_ollama(prompt)
         cmd = [ENGINE, "-m", MODEL, "-t", str(self.threads), "-n", str(self.max_tokens), "--raw", "-p", prompt]
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
@@ -51,7 +75,6 @@ class Studio:
         except subprocess.TimeoutExpired:
             return None, "generation timed out"
         out = (r.stdout or "").strip()
-        # engine prints generated text on stdout, stats on stderr
         stats = ""
         for line in (r.stderr or "").splitlines():
             if "decode" in line:
@@ -99,15 +122,41 @@ class Studio:
             print(f"{C.grey}  /help           show this help{C.reset}")
             print(f"{C.grey}  /bench          sweep thread counts, auto-pick fastest{C.reset}")
             print(f"{C.grey}  /models         show backend + model + host{C.reset}")
+            print(f"{C.grey}  /backend NAME   cpu (asm Qwen) | ollama (any HF GGUF){C.reset}")
+            print(f"{C.grey}  /model NAME     pick model (ollama: e.g. llama3.1:8b){C.reset}")
+            print(f"{C.grey}  /pull NAME      download a HF model via ollama{C.reset}")
             print(f"{C.grey}  /threads N      set CPU threads (default {self.threads}){C.reset}")
             print(f"{C.grey}  /tokens N       set max generated tokens (default {self.max_tokens}){C.reset}")
             print(f"{C.grey}  /clear          clear the screen{C.reset}")
             print(f"{C.grey}  /quit           exit{C.reset}")
             return True
+        if c == "/backend" and len(parts) > 1:
+            name = parts[1].lower()
+            if name not in ("cpu", "ollama"):
+                print(f"{C.red}  backend must be cpu or ollama{C.reset}"); return True
+            self.backend = name
+            if name == "ollama":
+                print(f"{C.gold}  backend = ollama · model = {self.ollama_model} · GPU+{self.specs['ram_gib']}GiB RAM{C.reset}")
+            else:
+                print(f"{C.gold}  backend = cpu · {os.path.basename(MODEL)} · {self.threads} threads{C.reset}")
+            return True
+        if c == "/model" and len(parts) > 1:
+            self.ollama_model = " ".join(parts[1:])
+            self.backend = "ollama"
+            print(f"{C.gold}  model = {self.ollama_model} (ollama backend){C.reset}"); return True
+        if c == "/pull" and len(parts) > 1:
+            m = " ".join(parts[1:])
+            print(f"{C.grey}  pulling {m} via ollama ...{C.reset}")
+            r = subprocess.run(["ollama", "pull", m])
+            print(f"{C.grey}  done (rc={r.returncode}){C.reset}"); return True
         if c == "/models":
             sp = self.specs
-            print(f"{C.teal}backend{C.reset} {ENGINE}")
-            print(f"{C.teal}model  {C.reset} {MODEL}")
+            print(f"{C.teal}backend{C.reset} {self.backend}")
+            if self.backend == "ollama":
+                print(f"{C.teal}model  {C.reset} {self.ollama_model} (HuggingFace GGUF, GPU + {sp['ram_gib']}GiB RAM)")
+            else:
+                print(f"{C.teal}engine {C.reset} {ENGINE}")
+                print(f"{C.teal}model  {C.reset} {MODEL}")
             print(f"{C.teal}threads{C.reset} {self.threads}   {C.teal}tokens{C.reset} {self.max_tokens}")
             print(f"{C.grey}host: {sp['cpu_model']} {sp['nproc']}T AVX2={sp['avx2']} FMA={sp['fma']} "
                   f"{sp['ram_gib']}GiB | {sp['gpu']} sm120={sp['gpu_sm120']} {sp['vram_mib']} driver {sp['driver']} | {sp['os']}{C.reset}")
@@ -133,7 +182,9 @@ class Studio:
         sp = self.specs
         print(f"{C.grey}  {sp['cpu_model']} ({sp['nproc']}T) · {sp['ram_gib']} GiB · "
               f"{sp['gpu']} {sp['gpu_cc']} {sp['vram_mib']} · {sp['os']}{C.reset}")
-        print(f"{C.grey}  threads={self.threads} (auto-tuned) · type /help, /quit to exit{C.reset}\n")
+        be = (f"ollama · {self.ollama_model}" if self.backend == "ollama"
+              else f"cpu · {os.path.basename(MODEL)}")
+        print(f"{C.grey}  backend={be} · threads={self.threads} · type /help, /quit to exit{C.reset}\n")
 
     def run(self):
         self.banner()

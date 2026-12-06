@@ -10,7 +10,15 @@ New code, new interface — the engine (`asm-llm`) is the headless backend.
 Type a message and press Enter. Commands: `/help /models /threads N /tokens N /clear /quit`.
 
 ## Backends
-- CPU: DragonNova-LLM `build/asm-llm` (native Linux ELF, no emulator)
-- GPU: DragonNova-LLM `00-engine/spike-sm120` (SM120 Blackwell, verified exact)
+- `cpu` (default): DragonNova-LLM `build/asm-llm` — native Linux ELF, pure assembly, Qwen3 `.asmbin` weights (~62 tok/s).
+- `ollama`: any HuggingFace GGUF model via the local Ollama server — runs on the RTX 5060 Ti (16 GB VRAM) with 64 GB RAM spillover (~100 tok/s on a 7B).
 
-Override paths with `DRAGONNOVA_ENGINE` / `DRAGONNOVA_MODEL`.
+Switch with `/backend cpu|ollama`, pick a model with `/model llama3.1:8b`, download with `/pull NAME`.
+Already available: `qwen2.5-coder:7b`, `gpt-oss:20b`, `dragonbridge-gpt`, and more (`ollama list`).
+
+Override paths with `DRAGONNOVA_ENGINE` / `DRAGONNOVA_MODEL`; pick backend with `DRAGONNOVA_BACKEND`
+and Ollama model with `DRAGONNOVA_OLLAMA_MODEL`.
+
+## Requirements
+- CPU backend: the `asm-llm` engine + a Qwen3 `.asmbin` model (in `../DragonNova-LLM`).
+- Ollama backend: `ollama` on PATH and the server running (`ollama serve`), model pulled (`ollama pull NAME`).
