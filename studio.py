@@ -26,13 +26,17 @@ C = types.SimpleNamespace(
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+import specs  # system profile detection (this machine)
+
 ENGINE = os.environ.get("DRAGONNOVA_ENGINE", os.path.join(HERE, "..", "DragonNova-LLM", "build", "asm-llm"))
 MODEL = os.environ.get("DRAGONNOVA_MODEL", os.path.join(HERE, "..", "DragonNova-LLM", "models", "qwen3-0.6b-q8_0.asmbin"))
 
 
 class Studio:
     def __init__(self):
-        self.threads = int(os.environ.get("DRAGONNOVA_THREADS", "4"))
+        self.specs = specs.detect()
+        self.threads = int(os.environ.get("DRAGONNOVA_THREADS", self.specs["threads"]))
         self.max_tokens = 64
         self.history = []
 
@@ -69,9 +73,12 @@ class Studio:
             print(f"{C.grey}  /quit           exit{C.reset}")
             return True
         if c == "/models":
+            sp = self.specs
             print(f"{C.teal}backend{C.reset} {ENGINE}")
             print(f"{C.teal}model  {C.reset} {MODEL}")
             print(f"{C.teal}threads{C.reset} {self.threads}   {C.teal}tokens{C.reset} {self.max_tokens}")
+            print(f"{C.grey}host: {sp['cpu_model']} {sp['nproc']}T AVX2={sp['avx2']} FMA={sp['fma']} "
+                  f"{sp['ram_gib']}GiB | {sp['gpu']} sm120={sp['gpu_sm120']} {sp['vram_mib']} driver {sp['driver']} | {sp['os']}{C.reset}")
             return True
         if c == "/threads" and len(parts) > 1:
             self.threads = max(1, int(parts[1])); print(f"{C.grey}threads = {self.threads}{C.reset}"); return True
@@ -91,7 +98,10 @@ class Studio:
 """
         print(f"{C.bg}{C.teal}{logo}{C.reset}")
         print(f"{C.teal_dim}  DragonNova Studio — native Linux · pure-assembly engine{C.reset}")
-        print(f"{C.grey}  type /help for commands, /quit to exit{C.reset}\n")
+        sp = self.specs
+        print(f"{C.grey}  {sp['cpu_model']} ({sp['nproc']}T) · {sp['ram_gib']} GiB · "
+              f"{sp['gpu']} {sp['gpu_cc']} {sp['vram_mib']} · {sp['os']}{C.reset}")
+        print(f"{C.grey}  threads={self.threads} (auto-tuned) · type /help, /quit to exit{C.reset}\n")
 
     def run(self):
         self.banner()

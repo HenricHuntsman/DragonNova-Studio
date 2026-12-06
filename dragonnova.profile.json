@@ -1,0 +1,16 @@
+{
+  "cpu_model": "AMD Ryzen 5 5600XT 6-Core Processor",
+  "nproc": 12,
+  "avx2": true,
+  "fma": true,
+  "cpu_mhz": 3789.138,
+  "ram_gib": 62.7,
+  "gpu": "NVIDIA GeForce RTX 5060 Ti",
+  "gpu_cc": "12.0",
+  "vram_mib": "16311 MiB",
+  "driver": "595.104.02",
+  "gpu_sm120": true,
+  "os": "Pop!_OS 26.04 LTS",
+  "kernel": "7.2.15-76070215-generic",
+  "threads": 4
+}
