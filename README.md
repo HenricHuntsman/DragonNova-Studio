@@ -7,7 +7,8 @@ New code, new interface — the engine (`asm-llm`) is the headless backend.
 ```bash
 ./studio
 ```
-Type a message and press Enter. Commands: `/help /models /threads N /tokens N /clear /quit`.
+Type a message and press Enter. Commands: `/help /models /backend /model /pull /threads N /tokens N /history /save FILE /version /clear /quit`.
+One-shot: `./studio -p "your prompt"`. Ollama replies stream token-by-token; readline history persists in `~/.dragonnova_history`.
 
 ## Backends
 - `cpu` (default): DragonNova-LLM `build/asm-llm` — native Linux ELF, pure assembly, Qwen3 `.asmbin` weights (~62 tok/s).

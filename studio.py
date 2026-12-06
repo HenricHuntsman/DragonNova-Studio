@@ -45,23 +45,42 @@ class Studio:
         self.ollama_model = os.environ.get("DRAGONNOVA_OLLAMA_MODEL", "dragonbridge-dbg6:latest")
 
     # ---- ollama backend (any HuggingFace GGUF model, GPU + RAM) ----
-    def gen_ollama(self, prompt):
+    def gen_ollama(self, prompt, stream=True):
         import json, urllib.request
         body = json.dumps({"model": self.ollama_model, "prompt": prompt,
-                           "stream": False,
+                           "stream": stream,
                            "options": {"num_predict": self.max_tokens,
                                        "num_thread": self.threads}}).encode()
         try:
             req = urllib.request.Request("http://127.0.0.1:11434/api/generate",
                                          data=body, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=180) as r:
-                d = json.loads(r.read())
+            with urllib.request.urlopen(req, timeout=300) as r:
+                if not stream:
+                    d = json.loads(r.read())
+                    text = (d.get("response") or "").strip()
+                    n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
+                    stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
+                    return text, stats
+                # streaming: print tokens as they arrive
+                buf = []; n = 0; dur = 0.0
+                for raw in r:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line:
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except ValueError:
+                        continue
+                    piece = d.get("response", "")
+                    if piece:
+                        buf.append(piece); print(piece, end="", flush=True)
+                    if d.get("done"):
+                        n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
+                print()
+                stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
+                return "".join(buf).strip(), stats
         except Exception as e:
             return None, f"ollama: {e}"
-        text = (d.get("response") or "").strip()
-        n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
-        stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
-        return text, stats
 
     # ---- engine call ----
     def generate(self, prompt):
@@ -127,8 +146,12 @@ class Studio:
             print(f"{C.grey}  /pull NAME      download a HF model via ollama{C.reset}")
             print(f"{C.grey}  /threads N      set CPU threads (default {self.threads}){C.reset}")
             print(f"{C.grey}  /tokens N       set max generated tokens (default {self.max_tokens}){C.reset}")
+            print(f"{C.grey}  /history        show conversation turns{C.reset}")
+            print(f"{C.grey}  /save FILE      save conversation to a file{C.reset}")
+            print(f"{C.grey}  /version        show version{C.reset}")
             print(f"{C.grey}  /clear          clear the screen{C.reset}")
             print(f"{C.grey}  /quit           exit{C.reset}")
+            print(f"{C.grey}  one-shot:       ./studio -p \"your prompt\"{C.reset}")
             return True
         if c == "/backend" and len(parts) > 1:
             name = parts[1].lower()
@@ -162,9 +185,30 @@ class Studio:
                   f"{sp['ram_gib']}GiB | {sp['gpu']} sm120={sp['gpu_sm120']} {sp['vram_mib']} driver {sp['driver']} | {sp['os']}{C.reset}")
             return True
         if c == "/threads" and len(parts) > 1:
-            self.threads = max(1, int(parts[1])); print(f"{C.grey}threads = {self.threads}{C.reset}"); return True
+            try:
+                self.threads = max(1, int(parts[1]))
+            except ValueError:
+                print(f"{C.red}  threads must be an integer{C.reset}"); return True
+            print(f"{C.grey}threads = {self.threads}{C.reset}"); return True
         if c == "/tokens" and len(parts) > 1:
-            self.max_tokens = max(1, int(parts[1])); print(f"{C.grey}max_tokens = {self.max_tokens}{C.reset}"); return True
+            try:
+                self.max_tokens = max(1, int(parts[1]))
+            except ValueError:
+                print(f"{C.red}  tokens must be an integer{C.reset}"); return True
+            print(f"{C.grey}max_tokens = {self.max_tokens}{C.reset}"); return True
+        if c == "/history":
+            for i, (role, msg) in enumerate(self.history, 1):
+                print(f"{C.grey}{i:>3} {role}: {msg[:100]}{C.reset}")
+            return True
+        if c == "/save" and len(parts) > 1:
+            path = parts[1]
+            with open(path, "w") as f:
+                for role, msg in self.history:
+                    f.write(f"{role}: {msg}\n")
+            print(f"{C.grey}saved {len(self.history)} turns to {path}{C.reset}"); return True
+        if c == "/version":
+            print(f"{C.gold}DragonNova Studio v2.1{C.reset} · backends: cpu(asm) + ollama(HF GGUF)")
+            return True
         if c == "/clear":
             os.system("clear"); self.banner(); return True
         return None  # not a command -> treat as a prompt
@@ -186,31 +230,60 @@ class Studio:
               else f"cpu · {os.path.basename(MODEL)}")
         print(f"{C.grey}  backend={be} · threads={self.threads} · type /help, /quit to exit{C.reset}\n")
 
-    def run(self):
+    def run(self, once=None):
         self.banner()
+        if once is not None:
+            self._turn(once); return
+        histfile = os.path.expanduser("~/.dragonnova_history")
+        try:
+            readline.read_history_file(histfile)
+            readline.set_history_length(1000)
+        except OSError:
+            pass
         while True:
             try:
                 line = input(f"{C.bg}{C.teal} {C.reset}{C.teal}you{C.reset}{C.bg} {C.reset}").strip()
             except (EOFError, KeyboardInterrupt):
-                print(f"\n{C.grey}bye.{C.reset}"); return
+                print(f"\n{C.grey}bye.{C.reset}"); self._save_hist(histfile); return
             if not line:
                 continue
             r = self.cmd(line)
             if r is False:
-                print(f"{C.grey}bye.{C.reset}"); return
+                print(f"{C.grey}bye.{C.reset}"); self._save_hist(histfile); return
             if r is True:
                 continue
-            # treat as a prompt
+            self._turn(line)
+
+    def _save_hist(self, path):
+        try:
+            readline.write_history_file(path)
+        except OSError:
+            pass
+
+    def _turn(self, line):
+        self.history.append(("you", line))
+        if self.backend == "ollama":
+            print(f"{C.gold}nova{C.reset} ", end="", flush=True)
+        else:
             print(f"{C.grey}  ... generating{C.reset}", end="\r")
-            text, stats = self.generate(line)
+        text, stats = self.generate(line)
+        if self.backend != "ollama":
             print(" " * 20, end="\r")
-            if text is None:
-                print(f"{C.red}  error: {stats}{C.reset}"); continue
+        if text is None:
+            print(f"{C.red}  error: {stats}{C.reset}"); return
+        if self.backend != "ollama":
             print(f"{C.gold}nova{C.reset} {text}")
-            if stats:
-                print(f"{C.grey}  [{stats}]{C.reset}")
-            print()
+        self.history.append(("nova", text))
+        if stats:
+            print(f"{C.grey}  [{stats}]{C.reset}")
+        print()
 
 
 if __name__ == "__main__":
-    Studio().run()
+    args = sys.argv[1:]
+    once = None
+    if "-p" in args or "--prompt" in args:
+        i = args.index("-p") if "-p" in args else args.index("--prompt")
+        if i + 1 < len(args):
+            once = " ".join(args[i + 1:])
+    Studio().run(once=once)
