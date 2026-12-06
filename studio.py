@@ -42,27 +42,36 @@ class Studio:
         self.temp = float(os.environ.get("DRAGONNOVA_TEMP", "0"))
         self.topk = int(os.environ.get("DRAGONNOVA_TOPK", "0"))
         self.json = False
+        self.messages = []          # multi-turn chat history (ollama)
+        self.system = os.environ.get("DRAGONNOVA_SYSTEM", "")
         self.history = []
         # backend: "cpu" (pure-asm Qwen engine) or "ollama" (any HuggingFace GGUF)
         self.backend = os.environ.get("DRAGONNOVA_BACKEND", "cpu")
         self.ollama_model = os.environ.get("DRAGONNOVA_OLLAMA_MODEL", "dragonbridge-dbg6:latest")
 
     # ---- ollama backend (any HuggingFace GGUF model, GPU + RAM) ----
+    # Uses /api/chat with the full message history => real multi-turn context.
     def gen_ollama(self, prompt, stream=True):
         import json, urllib.request
-        body = json.dumps({"model": self.ollama_model, "prompt": prompt,
+        msgs = list(self.messages)
+        if self.system:
+            msgs = [{"role": "system", "content": self.system}] + msgs
+        msgs = msgs + [{"role": "user", "content": prompt}]
+        body = json.dumps({"model": self.ollama_model, "messages": msgs,
                            "stream": stream,
                            "options": {"num_predict": self.max_tokens,
                                        "num_thread": self.threads}}).encode()
         try:
-            req = urllib.request.Request("http://127.0.0.1:11434/api/generate",
+            req = urllib.request.Request("http://127.0.0.1:11434/api/chat",
                                          data=body, headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=300) as r:
                 if not stream:
                     d = json.loads(r.read())
-                    text = (d.get("response") or "").strip()
+                    text = ((d.get("message") or {}).get("content") or "").strip()
                     n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
                     stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
+                    self.messages.append({"role": "user", "content": prompt})
+                    self.messages.append({"role": "assistant", "content": text})
                     return text, stats
                 # streaming: print tokens as they arrive
                 buf = []; n = 0; dur = 0.0
@@ -74,14 +83,17 @@ class Studio:
                         d = json.loads(line)
                     except ValueError:
                         continue
-                    piece = d.get("response", "")
+                    piece = (d.get("message") or {}).get("content", "")
                     if piece:
                         buf.append(piece); print(piece, end="", flush=True)
                     if d.get("done"):
                         n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
                 print()
                 stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
-                return "".join(buf).strip(), stats
+                text = "".join(buf).strip()
+                self.messages.append({"role": "user", "content": prompt})
+                self.messages.append({"role": "assistant", "content": text})
+                return text, stats
         except Exception as e:
             return None, f"ollama: {e}"
 
@@ -198,6 +210,7 @@ class Studio:
         if c == "/model" and len(parts) > 1:
             self.ollama_model = " ".join(parts[1:])
             self.backend = "ollama"
+            self.messages = []
             print(f"{C.gold}  model = {self.ollama_model} (ollama backend){C.reset}"); return True
         if c == "/pull" and len(parts) > 1:
             m = " ".join(parts[1:])
@@ -257,6 +270,7 @@ class Studio:
             print(f"{C.gold}DragonNova Studio v2.1{C.reset} · backends: cpu(asm) + ollama(HF GGUF)")
             return True
         if c == "/clear":
+            self.messages = []
             os.system("clear"); self.banner(); return True
         return None  # not a command -> treat as a prompt
 
@@ -357,6 +371,7 @@ def main(argv=None):
                    help="list available Ollama (HuggingFace) models and exit")
     p.add_argument("--json", action="store_true",
                    help="machine-readable JSON output (one-shot)")
+    p.add_argument("--system", help="system prompt / persona (ollama backend)")
     a = p.parse_args(argv)
 
     if a.version:
@@ -377,6 +392,7 @@ def main(argv=None):
     if a.threads:      s.threads = a.threads
     if a.temp is not None: s.temp = a.temp
     if a.topk is not None: s.topk = a.topk
+    if a.system: s.system = a.system
     once = " ".join(a.prompt) if a.prompt else a.prompt_opt
     s.run(once=once)
     return 0

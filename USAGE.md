@@ -82,3 +82,6 @@ make check        # verify
 - `gpu backend not built` → run `run-all.sh` once (builds the SM120 kernels).
 - `ollama: ...` → start the server: `ollama serve`.
 - Slow? raise threads: `-t 6` (Ryzen 5 5600XT peaks ~2–4 threads for CPU).
+## Multi-turn chat (real memory)
+Interactive mode keeps conversation context (Ollama backend): the model remembers
+earlier turns. `/clear` resets it. Set a persona with `--system "You are ..."`.
