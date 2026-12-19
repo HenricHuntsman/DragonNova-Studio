@@ -1,5 +1,9 @@
 """Unit tests for DragonNova Studio. Run: python3 -m pytest tests/ -q  (or python3 tests/test_studio.py)"""
 import os, sys, json
+from unittest import SkipTest
+from unittest.mock import patch
+from contextlib import redirect_stdout
+from io import StringIO
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lib"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import specs
@@ -33,7 +37,23 @@ def test_studio_defaults():
     assert isinstance(s.messages, list)
 
 
+def test_missing_ollama():
+    output = StringIO()
+    with patch("subprocess.run", side_effect=FileNotFoundError), redirect_stdout(output):
+        assert studio.main(["--list-models"]) == 0
+    assert "missing from PATH" in output.getvalue()
+
+
+def test_json_output_contract():
+    output = StringIO()
+    with patch.object(studio.Studio, "generate", return_value=("ok", "fixture")), redirect_stdout(output):
+        assert studio.main(["--json", "-b", "cpu", "Hello"]) == 0
+    assert json.loads(output.getvalue()) == {"backend": "cpu", "text": "ok", "stats": "fixture"}
+
+
 def test_json_one_shot_cpu():
+    if not os.path.isfile(studio.ENGINE) or not os.path.isfile(studio.MODEL):
+        raise SkipTest("Set DRAGONNOVA_ENGINE and DRAGONNOVA_MODEL for CPU inference")
     # one-shot json should emit a single valid JSON line
     import subprocess
     here = os.path.dirname(__file__)
@@ -49,11 +69,14 @@ def test_json_one_shot_cpu():
 if __name__ == "__main__":
     import traceback
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
-    fail = 0
+    fail = skipped = 0
     for fn in fns:
         try:
             fn(); print(f"PASS {fn.__name__}")
+        except SkipTest as reason:
+            skipped += 1
+            print(f"SKIP {fn.__name__}: {reason}")
         except Exception:
             fail += 1; print(f"FAIL {fn.__name__}"); traceback.print_exc()
-    print(f"\n{len(fns)-fail}/{len(fns)} passed")
+    print(f"\n{len(fns)-fail-skipped}/{len(fns)} passed, {skipped} skipped, {fail} failed")
     sys.exit(1 if fail else 0)
