@@ -217,7 +217,7 @@ python3 tests/test_studio.py
 python3 -m pytest tests/ -q
 ```
 
-The current suite contains six checks covering host detection, version handling, model listing, diagnostics, defaults and CPU JSON output. The existing development commit reports 6/6 passing. The suite is environment-dependent and does not establish numerical parity, model quality or GPU correctness.
+The suite runs seven checks without a native model, including JSON formatting and handling a missing Ollama executable. The eighth test runs real CPU inference when `DRAGONNOVA_ENGINE` and `DRAGONNOVA_MODEL` point to the engine and weights, or the default files exist. A skipped inference test leaves model execution unverified.
 
 The doctor checks component presence and local Ollama availability; it is not a complete inference validation. Missing optional backends can produce a nonzero diagnostic exit status.
 
