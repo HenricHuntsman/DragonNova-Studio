@@ -421,7 +421,14 @@ def main(argv=None):
     if a.list_models:
         import subprocess as _sp
         print(f"{C.teal}Installed Ollama (HuggingFace) models:{C.reset}")
-        r = _sp.run(["ollama", "list"], capture_output=True, text=True)
+        try:
+            r = _sp.run(["ollama", "list"], capture_output=True, text=True, timeout=10)
+        except FileNotFoundError:
+            print("Ollama is not installed or is missing from PATH.")
+            return 0
+        except _sp.TimeoutExpired:
+            print("Ollama did not respond within 10 seconds.", file=sys.stderr)
+            return 1
         print(r.stdout or "(ollama not running — start it with: ollama serve)")
         return 0
     if a.doctor:
