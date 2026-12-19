@@ -1,0 +1,37 @@
+name: Studio checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check launchers and backend contracts
+        run: |
+          set -euo pipefail
+          for script in studio dragonnova completion/dragonnova.bash; do bash -n "$script"; done
+          make check
+          python3 tests/test_studio.py
+      - name: Exercise user installation in a temporary directory
+        run: |
+          set -euo pipefail
+          export PREFIX="$RUNNER_TEMP/Studio test"
+          make install
+          "$PREFIX/bin/dragonnova" --version
+          test -s "$PREFIX/share/applications/dragonnova.desktop"
+          test -s "$PREFIX/share/bash-completion/completions/dragonnova"
+          make uninstall
+          test ! -L "$PREFIX/bin/dragonnova"
+          test ! -e "$PREFIX/share/applications/dragonnova.desktop"
+          test ! -e "$PREFIX/share/bash-completion/completions/dragonnova"

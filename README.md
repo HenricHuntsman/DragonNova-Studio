@@ -147,7 +147,7 @@ This requires the separately prepared SM120 backend. Review the engine's build s
 dragonnova -b cpu --json -n 32 "Hello"
 ```
 
-Successful JSON responses include backend, text and stats fields. Some failures are returned as an error field; consumers should validate the response rather than relying only on the process exit code.
+Successful one-shot JSON responses include `backend`, `text` and `stats`. A reported generation failure returns exit status 1 and a JSON `error` field. See the [usage guide](USAGE.md) for examples.
 
 ### Interactive commands
 
@@ -176,7 +176,7 @@ See [USAGE.md](USAGE.md) for additional examples.
 | Environment variable | Purpose |
 | --- | --- |
 | DRAGONNOVA_ENGINE | Override native CPU executable path |
-| DRAGONNOVA_MODEL | Override native CPU model path |
+| DRAGONNOVA_MODEL | Override the native CPU and GPU model path |
 | DRAGONNOVA_GPU_CHAT | Override experimental GPU launcher path |
 | DRAGONNOVA_BACKEND | Default backend |
 | DRAGONNOVA_OLLAMA_MODEL | Default Ollama model |
@@ -193,7 +193,7 @@ export DRAGONNOVA_MODEL="$HOME/DragonNova-LLM/models/qwen3-0.6b-q8_0.asmbin"
 dragonnova --doctor
 ```
 
-Use the environment variable for the CPU model path; the current -m option selects an Ollama model rather than reliably overriding the native CPU model.
+Use `-b cpu -m /path/to/model.asmbin` or `-b gpu -m /path/to/model.asmbin` for a one-run override. Without an explicit backend, `-m` selects an Ollama model.
 
 ## Performance
 
@@ -217,7 +217,7 @@ python3 tests/test_studio.py
 python3 -m pytest tests/ -q
 ```
 
-The suite runs seven checks without a native model, including JSON formatting and handling a missing Ollama executable. The eighth test runs real CPU inference when `DRAGONNOVA_ENGINE` and `DRAGONNOVA_MODEL` point to the engine and weights, or the default files exist. A skipped inference test leaves model execution unverified.
+The [Studio workflow](.github/workflows/studio.yml) runs the CLI tests and checks installation in a temporary directory. Thirteen tests run without weights. One additional test runs real CPU inference when `DRAGONNOVA_ENGINE` and `DRAGONNOVA_MODEL` point to the engine and weights, or the default files exist. A skipped inference test leaves model execution unverified.
 
 The doctor checks component presence and local Ollama availability; it is not a complete inference validation. Missing optional backends can produce a nonzero diagnostic exit status.
 
@@ -249,7 +249,7 @@ Current limitations include:
 
 - CPU and experimental GPU prompts are single-turn; full message context is implemented for Ollama.
 - Text-based conversation restoration does not reliably preserve multiline messages.
-- Backend failures and process exit codes need more consistent handling.
+- Inference depends on separate model files and compatible backend executables.
 - Model listing requires the Ollama executable.
 - No native graphical editor, ELF explorer, ARM64 execution integration or agent tool-execution system is implemented in this repository yet.
 - A full security review, cross-distribution test matrix and packaging validation remain outstanding.

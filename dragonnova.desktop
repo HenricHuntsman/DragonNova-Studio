@@ -2,7 +2,7 @@
 Type=Application
 Name=DragonNova Studio
 GenericName=Local AI Chat
-Comment=Run local LLMs (pure-asm CPU, SM120 GPU, or any HuggingFace model via Ollama)
+Comment=Run local LLMs (pure-asm CPU, SM120 GPU, or Ollama)
 Exec=dragonnova
 Icon=utilities-terminal
 Terminal=true

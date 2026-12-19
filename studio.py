@@ -36,6 +36,7 @@ MODEL = os.environ.get("DRAGONNOVA_MODEL", os.path.join(HERE, "..", "DragonNova-
 
 class Studio:
     def __init__(self):
+        self.native_model = MODEL
         self.specs = specs.detect()
         self.threads = int(os.environ.get("DRAGONNOVA_THREADS", self.specs["threads"]))
         self.max_tokens = 64
@@ -67,6 +68,10 @@ class Studio:
             with urllib.request.urlopen(req, timeout=300) as r:
                 if not stream:
                     d = json.loads(r.read())
+                    if d.get("error"):
+                        return None, f"ollama: {d['error']}"
+                    if not isinstance((d.get("message") or {}).get("content"), str):
+                        return None, "ollama: missing message content"
                     text = ((d.get("message") or {}).get("content") or "").strip()
                     n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
                     stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
@@ -75,6 +80,7 @@ class Studio:
                     return text, stats
                 # streaming: print tokens as they arrive
                 buf = []; n = 0; dur = 0.0
+                done = False
                 for raw in r:
                     line = raw.decode("utf-8", "replace").strip()
                     if not line:
@@ -82,13 +88,18 @@ class Studio:
                     try:
                         d = json.loads(line)
                     except ValueError:
-                        continue
+                        return None, "ollama: invalid stream data"
+                    if d.get("error"):
+                        return None, f"ollama: {d['error']}"
                     piece = (d.get("message") or {}).get("content", "")
                     if piece:
                         buf.append(piece); print(piece, end="", flush=True)
                     if d.get("done"):
+                        done = True
                         n = d.get("eval_count", 0); dur = d.get("eval_duration", 0) / 1e9
                 print()
+                if not done:
+                    return None, "ollama: incomplete generation stream"
                 stats = f"{n/max(dur,1e-9):.1f} tok/s · {self.ollama_model}" if dur else self.ollama_model
                 text = "".join(buf).strip()
                 self.messages.append({"role": "user", "content": prompt})
@@ -103,7 +114,7 @@ class Studio:
                                            "spike-sm120", "gpu_chat.py"))
 
     def gen_gpu(self, prompt):
-        env = dict(os.environ, GEN=str(self.max_tokens),
+        env = dict(os.environ, DRAGONNOVA_MODEL=self.native_model, GEN=str(self.max_tokens),
                    TEMP=str(self.temp), TOPK=str(self.topk))
         if not os.path.exists(self.GPU_CHAT):
             return None, (f"gpu backend not built: {self.GPU_CHAT}\n"
@@ -115,9 +126,13 @@ class Studio:
             return None, f"gpu_chat not found: {self.GPU_CHAT}"
         except subprocess.TimeoutExpired:
             return None, "gpu generation timed out"
-        for line in (r.stdout or "").splitlines():
-            if line.startswith("gpu> "):
-                return line[5:].strip(), f"GPU SM120 · {os.path.basename(MODEL)}"
+        except OSError as exc:
+            return None, f"gpu: {exc}"
+        if r.returncode:
+            return None, f"gpu exited {r.returncode}: {(r.stderr or '').strip()[-200:]}"
+        _, marker, reply = ("\n" + (r.stdout or "")).partition("\ngpu> ")
+        if marker:
+            return reply.strip(), f"GPU SM120 · {os.path.basename(self.native_model)}"
         return None, (r.stderr or r.stdout or "gpu: no output")[-200:]
 
     # ---- engine call ----
@@ -126,13 +141,17 @@ class Studio:
             return self.gen_ollama(prompt, stream=not self.json)
         if self.backend == "gpu":
             return self.gen_gpu(prompt)
-        cmd = [ENGINE, "-m", MODEL, "-t", str(self.threads), "-n", str(self.max_tokens), "--raw", "-p", prompt]
+        cmd = [ENGINE, "-m", self.native_model, "-t", str(self.threads), "-n", str(self.max_tokens), "--raw", "-p", prompt]
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         except FileNotFoundError:
             return None, f"engine not found: {ENGINE}"
         except subprocess.TimeoutExpired:
             return None, "generation timed out"
+        except OSError as exc:
+            return None, f"cpu: {exc}"
+        if r.returncode:
+            return None, f"cpu exited {r.returncode}: {(r.stderr or '').strip()[-200:]}"
         out = (r.stdout or "").strip()
         stats = ""
         for line in (r.stderr or "").splitlines():
@@ -147,7 +166,7 @@ class Studio:
         print(f"{C.teal}  benchmarking {len(cands)} thread counts on {self.specs['cpu_model']}{C.reset}")
         results = []
         for t in cands:
-            cmd = [ENGINE, "-m", MODEL, "-t", str(t), "-n", "32", "--raw", "-p", "Hello"]
+            cmd = [ENGINE, "-m", self.native_model, "-t", str(t), "-n", "32", "--raw", "-p", "Hello"]
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             except Exception:
@@ -203,9 +222,9 @@ class Studio:
             if name == "ollama":
                 print(f"{C.gold}  backend = ollama · model = {self.ollama_model} · GPU+{self.specs['ram_gib']}GiB RAM{C.reset}")
             elif name == "gpu":
-                print(f"{C.gold}  backend = gpu · pure-asm SM120 · {os.path.basename(MODEL)}{C.reset}")
+                print(f"{C.gold}  backend = gpu · pure-asm SM120 · {os.path.basename(self.native_model)}{C.reset}")
             else:
-                print(f"{C.gold}  backend = cpu · {os.path.basename(MODEL)} · {self.threads} threads{C.reset}")
+                print(f"{C.gold}  backend = cpu · {os.path.basename(self.native_model)} · {self.threads} threads{C.reset}")
             return True
         if c == "/model" and len(parts) > 1:
             self.ollama_model = " ".join(parts[1:])
@@ -224,10 +243,10 @@ class Studio:
                 print(f"{C.teal}model  {C.reset} {self.ollama_model} (HuggingFace GGUF, GPU + {sp['ram_gib']}GiB RAM)")
             elif self.backend == "gpu":
                 print(f"{C.teal}engine {C.reset} {self.GPU_CHAT} (pure-asm SM120)")
-                print(f"{C.teal}model  {C.reset} {MODEL}")
+                print(f"{C.teal}model  {C.reset} {self.native_model}")
             else:
                 print(f"{C.teal}engine {C.reset} {ENGINE}")
-                print(f"{C.teal}model  {C.reset} {MODEL}")
+                print(f"{C.teal}model  {C.reset} {self.native_model}")
             print(f"{C.teal}threads{C.reset} {self.threads}   {C.teal}tokens{C.reset} {self.max_tokens}")
             print(f"{C.grey}host: {sp['cpu_model']} {sp['nproc']}T AVX2={sp['avx2']} FMA={sp['fma']} "
                   f"{sp['ram_gib']}GiB | {sp['gpu']} sm120={sp['gpu_sm120']} {sp['vram_mib']} driver {sp['driver']} | {sp['os']}{C.reset}")
@@ -278,7 +297,7 @@ class Studio:
                                                   "content": msg.rstrip("\n")})
             print(f"{C.grey}loaded {len(self.messages)} messages from {path}{C.reset}"); return True
         if c == "/version":
-            print(f"{C.gold}DragonNova Studio v2.1{C.reset} · backends: cpu(asm) + ollama(HF GGUF)")
+            print(f"{C.gold}DragonNova Studio v2.1{C.reset} · backends: cpu(asm) + ollama")
             return True
         if c == "/clear":
             self.messages = []
@@ -299,15 +318,15 @@ class Studio:
         print(f"{C.grey}  {sp['cpu_model']} ({sp['nproc']}T) · {sp['ram_gib']} GiB · "
               f"{sp['gpu']} {sp['gpu_cc']} {sp['vram_mib']} · {sp['os']}{C.reset}")
         be = (f"ollama · {self.ollama_model}" if self.backend == "ollama"
-              else f"gpu · {os.path.basename(MODEL)}" if self.backend == "gpu"
-              else f"cpu · {os.path.basename(MODEL)}")
+              else f"gpu · {os.path.basename(self.native_model)}" if self.backend == "gpu"
+              else f"cpu · {os.path.basename(self.native_model)}")
         print(f"{C.grey}  backend={be} · threads={self.threads} · type /help, /quit to exit{C.reset}\n")
 
     def run(self, once=None):
         if not self.json:
             self.banner()
         if once is not None:
-            self._turn(once); return
+            return self._turn(once)
         histfile = os.path.expanduser("~/.dragonnova_history")
         try:
             readline.read_history_file(histfile)
@@ -349,7 +368,7 @@ class Studio:
                 import json as _j; print(_j.dumps({"error": stats}))
             else:
                 print(f"{C.red}  error: {stats}{C.reset}")
-            return
+            return 1
         if self.json:
             import json as _j; print(_j.dumps({"backend": self.backend, "text": text, "stats": stats}))
             return
@@ -400,7 +419,7 @@ def main(argv=None):
                    help="one-shot prompt (alias for positional)")
     p.add_argument("-b", "--backend", choices=["cpu", "gpu", "ollama"],
                    help="engine backend (default: cpu)")
-    p.add_argument("-m", "--model", help="model name (ollama) or .asmbin path")
+    p.add_argument("-m", "--model", help="Ollama model name, or an .asmbin path with -b cpu or -b gpu")
     p.add_argument("-n", "--tokens", type=int, help="max generated tokens")
     p.add_argument("-t", "--threads", type=int, help="CPU threads")
     p.add_argument("--temp", type=float, help="sampling temperature (gpu, 0=greedy)")
@@ -420,7 +439,7 @@ def main(argv=None):
         return 0
     if a.list_models:
         import subprocess as _sp
-        print(f"{C.teal}Installed Ollama (HuggingFace) models:{C.reset}")
+        print(f"{C.teal}Installed Ollama models:{C.reset}")
         try:
             r = _sp.run(["ollama", "list"], capture_output=True, text=True, timeout=10)
         except FileNotFoundError:
@@ -437,15 +456,19 @@ def main(argv=None):
     s = Studio()
     s.json = a.json
     if a.backend:      s.backend = a.backend
-    if a.model:        s.ollama_model = a.model; s.backend = "ollama" if a.backend is None else s.backend
+    if a.model:
+        if a.backend in ("cpu", "gpu"):
+            s.native_model = os.path.abspath(os.path.expanduser(a.model))
+        else:
+            s.backend = "ollama"
+            s.ollama_model = a.model
     if a.tokens:       s.max_tokens = a.tokens
     if a.threads:      s.threads = a.threads
     if a.temp is not None: s.temp = a.temp
     if a.topk is not None: s.topk = a.topk
     if a.system: s.system = a.system
     once = " ".join(a.prompt) if a.prompt else a.prompt_opt
-    s.run(once=once)
-    return 0
+    return s.run(once=once) or 0
 
 
 if __name__ == "__main__":

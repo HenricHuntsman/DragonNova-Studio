@@ -51,6 +51,68 @@ def test_json_output_contract():
     assert json.loads(output.getvalue()) == {"backend": "cpu", "text": "ok", "stats": "fixture"}
 
 
+def test_native_model_and_failure_status():
+    import subprocess
+    output = StringIO()
+    failed = subprocess.CompletedProcess([], 7, "partial", "model failed")
+    with patch.object(studio.specs, "detect", return_value={"threads": 1}), \
+            patch("subprocess.run", return_value=failed) as run, redirect_stdout(output):
+        assert studio.main(["--json", "-b", "cpu", "-m", "my weights.asmbin", "Hello"]) == 1
+    assert run.call_args.args[0][2] == os.path.abspath("my weights.asmbin")
+    assert "cpu exited 7" in json.loads(output.getvalue())["error"]
+    assert studio.Studio().native_model == studio.MODEL
+
+
+def test_gpu_error_after_partial_output():
+    import subprocess
+    s = studio.Studio()
+    s.native_model = "/tmp/fixture.asmbin"
+    s.GPU_CHAT = __file__
+    failed = subprocess.CompletedProcess([], 2, "gpu> partial", "failed")
+    with patch("subprocess.run", return_value=failed) as run:
+        text, reason = s.gen_gpu("hello")
+    assert run.call_args.kwargs["env"]["DRAGONNOVA_MODEL"] == s.native_model
+    assert text is None and "gpu exited 2" in reason
+
+
+def test_multiline_gpu_reply():
+    import subprocess
+    s = studio.Studio()
+    s.GPU_CHAT = __file__
+    result = subprocess.CompletedProcess([], 0, "banner\ngpu> one\ntwo\n", "")
+    with patch("subprocess.run", return_value=result):
+        text, _ = s.gen_gpu("hello")
+    assert text == "one\ntwo"
+
+
+def test_ollama_error_contract():
+    from io import BytesIO
+    response = BytesIO(b'{"error":"model unavailable"}')
+    output = StringIO()
+    with patch("urllib.request.urlopen", return_value=response), redirect_stdout(output):
+        assert studio.main(["--json", "-m", "example", "hello"]) == 1
+    assert "model unavailable" in json.loads(output.getvalue())["error"]
+
+
+def test_incomplete_stream_does_not_enter_history():
+    from io import BytesIO
+    s = studio.Studio()
+    for data in (b'{"message":{"content":"part"}}', b'invalid', b'{"error":"failed"}'):
+        with patch("urllib.request.urlopen", return_value=BytesIO(data)), redirect_stdout(StringIO()):
+            text, reason = s.gen_ollama("hello")
+        assert text is None and reason.startswith("ollama:")
+        assert not s.messages
+
+
+def test_completed_stream_preserves_history():
+    from io import BytesIO
+    s = studio.Studio()
+    response = BytesIO(b'{"message":{"content":"ok"},"done":true}')
+    with patch("urllib.request.urlopen", return_value=response), redirect_stdout(StringIO()):
+        text, _ = s.gen_ollama("hello")
+    assert text == "ok" and len(s.messages) == 2
+
+
 def test_json_one_shot_cpu():
     if not os.path.isfile(studio.ENGINE) or not os.path.isfile(studio.MODEL):
         raise SkipTest("Set DRAGONNOVA_ENGINE and DRAGONNOVA_MODEL for CPU inference")
@@ -61,8 +123,8 @@ def test_json_one_shot_cpu():
     r = subprocess.run([sys.executable, os.path.join(root, "studio.py"),
                         "--json", "-b", "cpu", "-n", "4", "Hello"],
                        capture_output=True, text=True, timeout=120)
-    line = [l for l in r.stdout.splitlines() if l.startswith("{")][-1]
-    d = json.loads(line)
+    assert r.returncode == 0, r.stderr or r.stdout
+    d = json.loads(r.stdout)
     assert d["backend"] == "cpu" and "text" in d
 
 

@@ -1,93 +1,47 @@
-# DragonNova — How to Use
+# DragonNova Studio quick start
 
-`dragonnova` is a real installed Linux app: local AI chat with **three backends**.
-Run it from the app menu, any terminal, or scripts.
+Run these commands from a Linux checkout. The launcher works before installation.
 
-## Launch
 ```bash
-dragonnova                 # interactive Studio (recommended)
-dragonnova "your prompt"   # one-shot, prints answer and exits
+make check
+./dragonnova --doctor
+./dragonnova --list-models
 ```
-Or find **DragonNova Studio** in your Pop!_OS app menu.
 
-## The three backends (pick with `-b` or `/backend`)
-| Backend | What it runs | Speed | Use for |
-|---------|-------------|-------|---------|
-| `cpu` (default) | Pure-asm Qwen3-0.6B | ~60 tok/s | offline, no GPU needed |
-| `gpu` | From-scratch SM120 PTX | ~7 tok/s | the Blackwell GPU path (bit-exact) |
-| `ollama` | **Any HuggingFace model** | ~95 tok/s (7B) | real work, big models |
+The diagnostic command checks multiple backends. A missing optional component can produce a nonzero status. Choose a configured backend below.
 
-## Everyday use
+## Choose a backend
+
+| Backend | What you need | Example |
+| --- | --- | --- |
+| CPU | Native engine and a compatible ASMBIN file | `./dragonnova -b cpu -t 4 -n 64 "Explain recursion"` |
+| GPU | Built [SM120 kernels](https://github.com/HenricHuntsman/DragonNova-LLM/blob/main/CUDA_SETUP.md), GPU chat script and weights | `./dragonnova -b gpu --temp 0.8 "Write a short story"` |
+| Ollama | Running local service and an installed model | `./dragonnova -b ollama -m qwen2.5-coder:7b "Explain this loop"` |
+
+Use a model name from `ollama list` in the Ollama example. If the service is stopped, start it with `ollama serve` in a separate terminal.
+
+## Select native weights
+
+Studio looks for a sibling DragonNova-LLM checkout by default. The [configuration table](README.md#backend-configuration) lists the environment overrides. Pass an explicit backend when choosing a native file.
+
 ```bash
-# quick question (CPU)
-dragonnova "The capital of France is"
-
-# bigger/smarter model on the GPU (Ollama)
-dragonnova -b ollama -m qwen2.5-coder:7b "Write a Python quicksort"
-
-# control length / threads
-dragonnova -n 200 -t 6 "Explain recursion"
-
-# sampled (creative) output on the GPU path
-dragonnova -b gpu --temp 0.8 "Once upon a time"
-
-# machine-readable (pipe to jq / scripts)
-dragonnova --json "What is 2+2?"
+./dragonnova -b cpu -m "$HOME/models/qwen3-0.6b-q8_0.asmbin" --json "Hello"
 ```
 
-## Interactive mode
-```bash
-dragonnova
-```
-Type a message + Enter. Slash commands:
-```
-/backend cpu|gpu|ollama     switch engine
-/model qwen2.5-coder:7b     pick an Ollama model
-/pull llama3.1:8b           download a HuggingFace model
-/temp 0.8   /topk 20        sampling (gpu)
-/threads 6   /tokens 200    CPU threads / max tokens
-/bench                      auto-pick fastest thread count
-/models                     show backend + model + host specs
-/history  /save FILE  /load FILE   conversation log + restore
-/clear   /quit
-```
+The override applies to this session. Using `-m` alone selects Ollama. For scripts, check the process exit code before consuming the JSON. Status 0 indicates a completed request. A reported backend failure returns status 1 and an `error` field. Argument errors go to standard error.
 
-## Models
-```bash
-dragonnova --list-models                 # what's installed
-dragonnova -b ollama -m <name> "..."     # use one
-# get more (any HuggingFace GGUF):
-ollama pull llama3.1:8b
-ollama pull mistral:7b
-ollama pull gemma2:9b
-```
-Your RTX 5060 Ti (16 GB) runs 7B–14B fully; 64 GB RAM lets larger models spill.
+## Interactive sessions
 
-## Tips
-- **Best quality/speed** → `-b ollama` with a 7B–14B model.
-- **Fully offline / tiny** → default `cpu`.
-- **The GPU-first path** → `-b gpu` (needs the SM120 kernels built once:
-  `cd ~/DragonNova-LLM/00-engine/spike-sm120 && ./run-all.sh`).
-- Tab-completion works for `-b` (cpu/gpu/ollama) and `-m` (model names).
+Omit the prompt to enter the terminal interface. Use `/backend cpu`, `/backend gpu` or `/backend ollama` to switch. The Ollama backend keeps conversation context. Use `/clear` to reset it and `/quit` to exit.
 
-## Manage the app
-```bash
-cd ~/DragonNova-Studio
-make install      # (re)install CLI + menu + completion
-make uninstall    # remove
-make check        # verify
-```
+## Install or remove
+
+Run `make install` to create the user-local launcher, desktop entry and Bash completion. Keep the checkout in place because the launcher is a symbolic link. Use `make uninstall` from the same checkout to remove those entries.
 
 ## Troubleshooting
-- `gpu backend not built` → run `run-all.sh` once (builds the SM120 kernels).
-- `ollama: ...` → start the server: `ollama serve`.
-- Slow? raise threads: `-t 6` (Ryzen 5 5600XT peaks ~2–4 threads for CPU).
-## Multi-turn chat (real memory)
-Interactive mode keeps conversation context (Ollama backend): the model remembers
-earlier turns. `/clear` resets it. Set a persona with `--system "You are ..."`.
 
-## Doctor & tests
-```bash
-dragonnova --doctor                  # check engine, model, ollama, GPU kernels
-python3 tests/test_studio.py         # run the test suite (6 tests)
-```
+- **Missing engine** — Check `DRAGONNOVA_ENGINE` and verify the executable has run permission.
+- **Missing GPU backend** — Check `DRAGONNOVA_GPU_CHAT` and the compiled kernels. A working CPU backend does not establish GPU readiness.
+- **Partial output** — Check the reported backend error before retrying. Incomplete Ollama streams stay out of the model’s conversation context.
+
+Run `python3 tests/test_studio.py` to check the interface. A skipped native inference test means the engine or model file is unavailable.
